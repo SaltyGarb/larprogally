@@ -1,0 +1,43 @@
+name: Windows Build Artifact
+
+on:
+  push:
+    branches: [amd-no-live-quads-fix]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-build-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build Windows executable
+    runs-on: windows-latest
+    env:
+      CARGO_TERM_COLOR: always
+      RUST_BACKTRACE: 1
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Install stable Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+
+      - name: Build release executable
+        run: cargo build --release -p larp
+
+      - name: Upload larp.exe
+        uses: actions/upload-artifact@v4
+        with:
+          name: larp-windows-x64-${{ github.sha }}
+          path: target/release/larp.exe
+          if-no-files-found: error
+          retention-days: 14
