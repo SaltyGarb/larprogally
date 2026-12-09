@@ -118,12 +118,38 @@ mod threading;
 pub mod validator;
 mod wave;
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use crate::dxbc::{Container, FourCC};
 use crate::native::{HwStage, NativeProgram, RootType};
 use crate::{ShaderError, io, ir, resource, structure};
 
 pub use sampler::StaticSampler;
 pub use lower::{host_float_bits, host_nvidia, host_uses_wave32, set_host_max_wave, set_host_nvidia};
+
+/// Whether the host D3D12 adapter is an AMD GPU.
+static HOST_AMD: AtomicBool = AtomicBool::new(false);
+
+/// Set the host vendor after the D3D12 adapter has been selected.
+pub fn set_host_amd(amd: bool) {
+    HOST_AMD.store(amd, Ordering::Relaxed);
+}
+
+/// Whether AMD's live-quad pixel-shader workaround is active.
+/// By default it is enabled only on AMD; LARP_NO_LIVE_QUADS=0 disables it,
+/// and =1 enables it on any vendor.
+fn no_live_quads_enabled() -> bool {
+    match std::env::var("LARP_NO_LIVE_QUADS").ok().as_deref().map(str::trim) {
+        Some("0" | "off" | "none") => false,
+        Some("1" | "on" | "all") => true,
+        _ => HOST_AMD.load(Ordering::Relaxed),
+    }
+}
+
+/// Cache-key value for the AMD live-quad translation workaround.
+pub fn no_live_quads_key() -> Option<String> {
+    no_live_quads_enabled().then(|| "all".to_owned())
+}
 pub use rect::rect_list_gs;
 pub use shader::{
     BYTES_IN_HEAP, CONSTANTS_IN_HEAP, CONSTANTS_REACH, MEMORY_FAULTS, MEMORY_PAGES, ROOT_CBV_SPACE, SAMPLER_SPACE, SLOT_FAULTS, SLOT_MEMORY, SHIFT_STRUCTURE, SLOT_SHIFTS, SLOT_STRIDES,
@@ -430,6 +456,9 @@ fn translate_built(c: &Container, native: &NativeProgram, p: &ir::Program) -> Re
     FELL_BACK.with(|f| f.set(None));
     if native.stage != HwStage::Ps {
         // Whole-quad mode is a pixel program's: no other stage has a kill that goes on.
+        return structure::without_live_quads(|| translate_structured(c, native, p));
+    }
+    if no_live_quads_enabled() && !structure::live_quad_sources(p).is_empty() {
         return structure::without_live_quads(|| translate_structured(c, native, p));
     }
     match translate_structured(c, native, p) {
